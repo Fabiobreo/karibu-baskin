@@ -53,6 +53,12 @@ export const SPONSORS: Sponsor[] = [
     logo: "/sponsors/fabiobrea.svg",
     squareLogo: "/sponsors/fabiobrea-quadrato.svg",
   },
+  {
+    id: "eon",
+    name: "E.ON Energia",
+    url: "https://www.eon-energia.com/",
+    logo: "/sponsors/eon.png",
+  },
 ];
 
 /** I loghi SVG non passano dall'ottimizzazione delle immagini di Next. */
