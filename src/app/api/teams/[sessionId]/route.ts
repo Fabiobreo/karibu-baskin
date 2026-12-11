@@ -90,7 +90,15 @@ export async function POST(
     orderBy: [{ role: "asc" }, { createdAt: "asc" }],
     include: {
       user: { select: { gender: true, ratingMu: true } },
-      child: { select: { gender: true, ratingMu: true } },
+      // Figlio con un account: il livello sta sull'account (una persona sola),
+      // come nella barra dell'equilibrio (`levels/route.ts`).
+      child: {
+        select: {
+          gender: true,
+          ratingMu: true,
+          user: { select: { gender: true, ratingMu: true } },
+        },
+      },
     },
   });
 
@@ -102,14 +110,19 @@ export async function POST(
 
   const athletes = registrations
     .filter((r) => !r.registeredAsCoach)
-    .map((r) => ({
-      id: r.id,
-      name: r.name,
-      role: r.role,
-      gender: r.user?.gender ?? r.child?.gender ?? null,
-      // μ TrueSkill per il bilanciamento skill; null = non valutato (anonimo o mai giocato)
-      rating: r.user?.ratingMu ?? r.child?.ratingMu ?? null,
-    }));
+    .map((r) => {
+      // Stessa persona che legge la barra dell'equilibrio, altrimenti il
+      // generatore bilancia livelli diversi da quelli mostrati allo staff.
+      const person = r.user ?? r.child?.user ?? r.child;
+      return {
+        id: r.id,
+        name: r.name,
+        role: r.role,
+        gender: r.user?.gender ?? r.child?.user?.gender ?? r.child?.gender ?? null,
+        // μ TrueSkill per il bilanciamento skill; null = non valutato (anonimo o mai giocato)
+        rating: person?.ratingMu ?? null,
+      };
+    });
   const coaches = registrations
     .filter((r) => r.registeredAsCoach)
     .map((r) => ({ id: r.id, name: r.name }));

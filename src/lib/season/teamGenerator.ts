@@ -180,7 +180,7 @@ export function generateTeams(athletes: Athlete[], sessionId: string, numTeams: 
   // finché lo squilibrio per ruolo smette di calare.
   repairRoleSpread(buckets, stringToSeed(`${sessionId}-roles`));
 
-  // Passo 5: layer skill (TrueSkill). Bilancia il totale di μ tra le squadre
+  // Passo 5: layer skill (TrueSkill). Bilancia il μ medio tra le squadre
   // SENZA toccare struttura ruoli e genere — scambia solo coppie con stesso
   // ruolo e stesso genere su squadre diverse. No-op se nessuno è valutato.
   balanceSkill(buckets, stringToSeed(`${sessionId}-skill`));
@@ -193,18 +193,25 @@ export function generateTeams(athletes: Athlete[], sessionId: string, numTeams: 
   };
 }
 
+/** Squilibrio della struttura voce per voce: scarto max-min di ogni ruolo
+ *  (indici 0-4 per R1-R5) e, in fondo, delle donne R4-R5. */
+function structureSpread(buckets: Athlete[][]): number[] {
+  const out: number[] = [];
+  for (let role = 1; role <= 5; role++) {
+    const counts = buckets.map((b) => b.filter((a) => a.role === role).length);
+    out.push(Math.max(...counts) - Math.min(...counts));
+  }
+  const women = buckets.map((b) => b.filter((a) => a.gender === "FEMALE" && a.role >= 4).length);
+  out.push(Math.max(...women) - Math.min(...women));
+  return out;
+}
+
 /** Costo di squilibrio: somma degli scarti max-min per ogni ruolo, più lo
  *  scarto delle donne R4-R5 come criterio secondario (peso minore, non deve
  *  mai far preferire uno scambio che peggiora i ruoli). */
 function spreadCost(buckets: Athlete[][]): number {
-  let cost = 0;
-  for (let role = 1; role <= 5; role++) {
-    const counts = buckets.map((b) => b.filter((a) => a.role === role).length);
-    cost += Math.max(...counts) - Math.min(...counts);
-  }
-  const women = buckets.map((b) => b.filter((a) => a.gender === "FEMALE" && a.role >= 4).length);
-  cost += (Math.max(...women) - Math.min(...women)) * 0.5;
-  return cost;
+  const spread = structureSpread(buckets);
+  return spread.slice(0, 5).reduce((s, v) => s + v, 0) + spread[5] * 0.5;
 }
 
 /**
@@ -265,52 +272,99 @@ function ratingOf(a: Athlete): number {
   return a.rating ?? DEFAULT_RATING;
 }
 
+/** Il genere conta solo fra R4 e R5: in campo, fra loro, almeno una donna e
+ *  un uomo (`lineupRules`). Per R1-R3 la generazione non lo bilancia. */
+function genderMatters(role: number): boolean {
+  return role >= 4;
+}
+
 /**
- * Riduce lo sbilanciamento di skill (Σμ) tra le squadre con scambi greedy
- * deterministici. Vincoli preservati: ogni scambio coinvolge due atleti con
- * lo **stesso ruolo** e lo **stesso genere** su squadre diverse → la
- * distribuzione strutturale e di genere non cambia. Se nessun atleta è
- * valutato, è un no-op (tutti hanno lo stesso rating di default).
+ * Uno scambio del layer skill non deve toccare la struttura costruita dai
+ * passi precedenti. Sempre ammesso fra due atleti dello stesso ruolo, se il
+ * genere non conta o è lo stesso. Fra ruoli diversi (o fra donna e uomo in
+ * R4-R5) solo dentro la stessa fascia, R1-R2 o R3-R5, così i totali per fascia
+ * non cambiano, e solo se nessuno scarto per ruolo né quello delle donne R4-R5
+ * cresce: in pratica si sposta di squadra l'avanzo di un ruolo, che i passi
+ * precedenti avevano assegnato a caso.
+ */
+function swapKeepsStructure(
+  buckets: Athlete[][],
+  ti: number,
+  ai: number,
+  tj: number,
+  aj: number,
+  base: number[]
+): boolean {
+  const x = buckets[ti][ai];
+  const y = buckets[tj][aj];
+  const sameGender = (x.gender ?? null) === (y.gender ?? null);
+  if (x.role === y.role && (!genderMatters(x.role) || sameGender)) return true;
+  if (x.role <= 2 !== y.role <= 2) return false;
+  buckets[ti][ai] = y;
+  buckets[tj][aj] = x;
+  const after = structureSpread(buckets);
+  buckets[ti][ai] = x;
+  buckets[tj][aj] = y;
+  return after.every((v, k) => v <= base[k]);
+}
+
+/**
+ * Riduce lo sbilanciamento di skill (μ medio) tra le squadre con scambi greedy
+ * deterministici, che non peggiorano mai la struttura di ruoli, fasce e donne
+ * R4-R5 (`swapKeepsStructure`). Se nessun atleta è valutato, è un no-op
+ * (tutti hanno lo stesso rating di default).
+ *
+ * Si bilancia la media, non la somma, perché è quello che lo staff vede: la
+ * barra dell'equilibrio (`teamBalance`, UX-54) legge ogni squadra come sei in
+ * campo col livello medio, dato che chi è in più ruota e non gioca in sette.
+ * Con un numero dispari di atleti, pareggiare le somme dava alla squadra con
+ * un giocatore in meno la media più alta, e la barra la mostrava favorita
+ * intorno al 70% a ogni generazione.
  */
 function balanceSkill(buckets: Athlete[][], seed: number): void {
   const hasRatings = buckets.some((b) => b.some((a) => a.rating != null));
   if (!hasRatings) return;
 
-  const teamSkill = (i: number): number => buckets[i].reduce((s, a) => s + ratingOf(a), 0);
+  // Gli scambi non cambiano le dimensioni: si fissano una volta.
+  const sizes = buckets.map((b) => b.length);
+  const teamMean = (i: number): number =>
+    sizes[i] === 0 ? DEFAULT_RATING : buckets[i].reduce((s, a) => s + ratingOf(a), 0) / sizes[i];
   const spread = (): number => {
-    const totals = buckets.map((_, i) => teamSkill(i));
-    return Math.max(...totals) - Math.min(...totals);
+    const means = buckets.map((_, i) => teamMean(i));
+    return Math.max(...means) - Math.min(...means);
   };
 
   const MAX_ITERATIONS = 100;
   for (let iter = 0; iter < MAX_ITERATIONS; iter++) {
     const current = spread();
+    const base = structureSpread(buckets);
     let best: { ti: number; ai: number; tj: number; aj: number; result: number } | null = null;
 
-    // Cerca lo scambio (stesso ruolo + genere) che riduce di più lo spread.
+    // Cerca lo scambio ammesso che riduce di più lo spread.
     for (let ti = 0; ti < buckets.length; ti++) {
       for (let tj = ti + 1; tj < buckets.length; tj++) {
         for (let ai = 0; ai < buckets[ti].length; ai++) {
           for (let aj = 0; aj < buckets[tj].length; aj++) {
             const x = buckets[ti][ai];
             const y = buckets[tj][aj];
-            if (x.role !== y.role || (x.gender ?? null) !== (y.gender ?? null)) continue;
             const delta = ratingOf(x) - ratingOf(y);
             if (delta === 0) continue;
 
-            const totals = buckets.map((_, i) => teamSkill(i));
-            totals[ti] -= delta;
-            totals[tj] += delta;
-            const result = Math.max(...totals) - Math.min(...totals);
+            const means = buckets.map((_, i) => teamMean(i));
+            means[ti] -= delta / sizes[ti];
+            means[tj] += delta / sizes[tj];
+            const result = Math.max(...means) - Math.min(...means);
 
-            // Tie-break deterministico: a parità, scegli gli id minori.
+            // Tie-break deterministico: a parità, scegli gli id minori. Il
+            // controllo della struttura, il più costoso, solo sui candidati.
             if (
               result < current - 1e-9 &&
               (best === null ||
                 result < best.result - 1e-9 ||
                 (Math.abs(result - best.result) < 1e-9 &&
                   pairKey(x, y, seed) <
-                    pairKey(buckets[best.ti][best.ai], buckets[best.tj][best.aj], seed)))
+                    pairKey(buckets[best.ti][best.ai], buckets[best.tj][best.aj], seed))) &&
+              swapKeepsStructure(buckets, ti, ai, tj, aj, base)
             ) {
               best = { ti, ai, tj, aj, result };
             }

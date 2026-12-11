@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { generateTeams, type Athlete } from "./teamGenerator";
+import { BALANCED_RANGE, teamBalance } from "@/lib/rating/teamBalance";
 
 const athletes: Athlete[] = [
   { id: "u1", name: "Alice", role: 5 },
@@ -204,6 +205,68 @@ describe("generateTeams — layer skill (TrueSkill)", () => {
     expect(r1.teamA.map((a) => a.id)).toEqual(r2.teamA.map((a) => a.id));
   });
 
+  // La barra dell'equilibrio (UX-54) legge il livello medio di ogni squadra:
+  // con un numero dispari di atleti, pareggiare le somme dava alla squadra con
+  // un giocatore in meno la media più alta, mostrata favorita al 70%.
+  const shownProbability = (r: ReturnType<typeof generateTeams>) => {
+    const byId = new Map([...r.teamA, ...r.teamB].map((a) => [a.id, a.rating ?? 25]));
+    const b = teamBalance([r.teamA, r.teamB], (id) => ({ mu: byId.get(id)!, sigma: 6 }));
+    return Math.max(...b.winProbabilities!);
+  };
+
+  it("numero dispari di atleti → la barra le mostra equilibrate (regressione: somma pari, media no)", () => {
+    // Composizione di un allenamento vero (13 atleti, 7 contro 6): i due R3
+    // sono di genere diverso e c'è un solo R1 e un solo R2, che prima non si
+    // potevano scambiare, così il più forte finiva sempre con l'R2 più forte.
+    const roster: Athlete[] = [
+      [1, "MALE", 20.2],
+      [2, "FEMALE", 29.1],
+      [3, "FEMALE", 36.6],
+      [3, "MALE", 29.7],
+      [4, "FEMALE", 27.7],
+      [4, "FEMALE", 26.8],
+      [4, "FEMALE", 23.0],
+      [4, "MALE", 22.9],
+      [4, "MALE", 22.9],
+      [5, "MALE", 26.0],
+      [5, "MALE", 25.2],
+      [5, "MALE", 23.4],
+      [5, "FEMALE", 19.4],
+    ].map(([role, gender, rating], i) => ({
+      id: `p${i}`,
+      name: `P${i}`,
+      role: role as number,
+      gender: gender as string,
+      rating: rating as number,
+    }));
+    for (let seed = 0; seed < 40; seed++) {
+      expect(shownProbability(generateTeams(roster, `odd-${seed}`, 2))).toBeLessThanOrEqual(
+        BALANCED_RANGE.hi
+      );
+    }
+  });
+
+  it("roster casuali pari e dispari → la barra le mostra equilibrate", () => {
+    let seed = 777;
+    const rand = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+    for (let n = 0; n < 150; n++) {
+      const size = 12 + Math.floor(rand() * 25);
+      const roster: Athlete[] = Array.from({ length: size }, (_, i) => ({
+        id: `p${i}`,
+        name: `P${i}`,
+        role: 1 + Math.floor(rand() * 5),
+        gender: rand() < 0.4 ? "FEMALE" : "MALE",
+        rating: 18 + rand() * 14,
+      }));
+      expect(shownProbability(generateTeams(roster, `bal-${n}`, 2))).toBeLessThanOrEqual(
+        BALANCED_RANGE.hi
+      );
+    }
+  });
+
   it("nessun atleta valutato → comportamento invariato (no-op)", () => {
     const plain: Athlete[] = [
       { id: "a1", name: "A", role: 3 },
@@ -274,6 +337,11 @@ describe("generateTeams — bilanciamento per singolo ruolo", () => {
         const sizes = teams.map((t) => t.length);
         expect(Math.max(...sizes) - Math.min(...sizes)).toBeLessThanOrEqual(1);
         expect(teams.flat()).toHaveLength(size);
+        // Gli scambi del layer skill non disfano le donne R4-R5.
+        const women = teams.map(
+          (t) => t.filter((a) => a.gender === "FEMALE" && a.role >= 4).length
+        );
+        expect(Math.max(...women) - Math.min(...women)).toBeLessThanOrEqual(1);
       }
     }
   });
