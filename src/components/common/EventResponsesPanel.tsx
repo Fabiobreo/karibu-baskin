@@ -1,7 +1,9 @@
-import { Box, Button, Chip, Divider, Paper, Stack, Typography } from "@mui/material";
+import { Box, Button, Paper, Typography } from "@mui/material";
 import { useTranslations } from "next-intl";
+import EventResponsesList from "@/components/common/EventResponsesList";
 import RoleBadge from "@/components/common/RoleBadge";
-import type { EventResponses, ResponseRow } from "@/lib/eventResponses";
+import { ROLES } from "@/lib/constants";
+import type { EventResponses } from "@/lib/eventResponses";
 import { FONT_WEIGHT } from "@/lib/fontWeight";
 import { RADIUS } from "@/lib/radius";
 
@@ -12,8 +14,8 @@ interface EventResponsesPanelProps {
 
 /**
  * Le risposte a un evento, nella pagina dell'evento, per la direzione e lo
- * staff: totali, conti degli extra e l'elenco come nel CSV (chi, risposta,
- * extra, nota, esterni sotto chi li ha portati), più il CSV da scaricare.
+ * staff: totali, conti degli extra, chi gioca per ruolo e l'elenco per famiglia
+ * o per ruolo (`EventResponsesList`), più il CSV da scaricare.
  *
  * Il dirigente vedeva solo il contatore "N ci saranno": il dettaglio stava nel
  * pannello staff, dove ci arrivava a fatica (suggerimento del 15/10/2026).
@@ -23,18 +25,7 @@ interface EventResponsesPanelProps {
  */
 export default function EventResponsesPanel({ eventId, responses }: EventResponsesPanelProps) {
   const t = useTranslations("events.responses");
-  const optionLabel = new Map(responses.options.map((o) => [o.id, o.label]));
-  const { totals } = responses;
-
-  const statusLabel = (r: ResponseRow) =>
-    // Un esterno "Non ci sarò" viene solo agli extra.
-    r.kind === "guest" && r.status === "NOT_GOING"
-      ? t("statusExtrasOnly")
-      : r.status === "GOING"
-        ? t("statusGoing")
-        : r.status === "MAYBE"
-          ? t("statusMaybe")
-          : t("statusNotGoing");
+  const { totals, players } = responses;
 
   const summary = [
     t("totalGoing", { count: totals.GOING }),
@@ -92,78 +83,45 @@ export default function EventResponsesPanel({ eventId, responses }: EventRespons
         </Typography>
       )}
 
-      <Divider sx={{ my: 2 }} />
-
-      {responses.rows.length === 0 ? (
-        <Typography variant="body2" color="text.secondary">
-          {t("none")}
-        </Typography>
-      ) : (
-        <Stack divider={<Divider flexItem />}>
-          {responses.rows.map((r) => {
-            const isGuest = r.kind === "guest";
-            const details = [
-              isGuest
-                ? t("guestOf", { name: r.guestOf ?? "" })
-                : r.kind === "child"
-                  ? t("child")
-                  : null,
-              r.respondedBy ? t("respondedBy", { name: r.respondedBy }) : null,
-              r.possibleDuplicate ? t("possibleDuplicate") : null,
-            ].filter(Boolean);
-            return (
-              <Box
-                key={r.id}
-                sx={{
-                  py: 1.25,
-                  // Gli esterni sotto chi li ha portati, rientrati.
-                  pl: isGuest ? 3 : 0,
-                  display: "flex",
-                  gap: 1.5,
-                  alignItems: "flex-start",
-                  justifyContent: "space-between",
-                  flexWrap: "wrap",
-                }}
-              >
-                <Box sx={{ minWidth: 0, flex: "1 1 200px" }}>
-                  <Box sx={{ display: "flex", alignItems: "center", gap: 0.75 }}>
-                    {r.sportRole != null && (
-                      <RoleBadge role={r.sportRole} variant={r.sportRoleVariant} />
-                    )}
-                    <Typography variant="body2" fontWeight={FONT_WEIGHT.semibold}>
-                      {r.name || t("unnamedGuest")}
-                    </Typography>
-                  </Box>
-                  {details.length > 0 && (
-                    <Typography variant="caption" color="text.secondary" component="div">
-                      {details.join(" · ")}
-                    </Typography>
-                  )}
-                  {r.note && (
-                    <Typography variant="body2" sx={{ mt: 0.5, fontStyle: "italic" }}>
-                      {r.note}
-                    </Typography>
-                  )}
-                </Box>
-                <Box
-                  sx={{ display: "flex", gap: 0.75, flexWrap: "wrap", justifyContent: "flex-end" }}
-                >
-                  {/* La risposta in parole, neutra: verde/ambra solo per la
-                      valenza, e qui conta leggere chi viene (UX-29). */}
-                  <Chip
-                    size="small"
-                    label={statusLabel(r)}
-                    variant={r.status === "GOING" ? "filled" : "outlined"}
-                  />
-                  {r.optionIds.map((id) => (
-                    <Chip key={id} size="small" variant="outlined" label={optionLabel.get(id)} />
-                  ))}
-                </Box>
-              </Box>
-            );
-          })}
-        </Stack>
+      {/* Quanti giocano, per ruolo: serve a fare le squadre. */}
+      {players.going > 0 && (
+        <Box
+          sx={{
+            display: "flex",
+            flexWrap: "wrap",
+            alignItems: "center",
+            columnGap: 2,
+            rowGap: 1,
+            mt: 1.5,
+          }}
+        >
+          <Typography
+            variant="body2"
+            fontWeight={FONT_WEIGHT.semibold}
+            sx={{ width: { xs: "100%", sm: "auto" } }}
+          >
+            {t("playing", { count: players.going })}
+          </Typography>
+          {ROLES.map((role) => (
+            <Box key={role} sx={{ display: "inline-flex", alignItems: "center", gap: 0.75 }}>
+              <RoleBadge role={role} />
+              <Typography variant="body2" fontWeight={FONT_WEIGHT.semibold}>
+                {players.goingByRole[role] ?? 0}
+              </Typography>
+            </Box>
+          ))}
+        </Box>
       )}
+
+      <Box sx={{ mt: 2.5 }}>
+        {responses.rows.length === 0 ? (
+          <Typography variant="body2" color="text.secondary">
+            {t("none")}
+          </Typography>
+        ) : (
+          <EventResponsesList options={responses.options} rows={responses.rows} />
+        )}
+      </Box>
     </Paper>
   );
 }

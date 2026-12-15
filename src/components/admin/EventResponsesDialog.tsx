@@ -13,17 +13,15 @@ import {
   Divider,
   IconButton,
   Stack,
-  Tooltip,
   Typography,
   useMediaQuery,
 } from "@mui/material";
 import { useTheme } from "@mui/material/styles";
 import CloseIcon from "@mui/icons-material/Close";
 import DownloadIcon from "@mui/icons-material/Download";
-import WarningAmberIcon from "@mui/icons-material/WarningAmber";
-import SubdirectoryArrowRightIcon from "@mui/icons-material/SubdirectoryArrowRight";
 import SportsBasketballIcon from "@mui/icons-material/SportsBasketball";
 import { useQuery } from "@tanstack/react-query";
+import EventResponsesList from "@/components/common/EventResponsesList";
 import InlineError from "@/components/common/InlineError";
 import RoleBadge from "@/components/common/RoleBadge";
 import { ROLES } from "@/lib/constants";
@@ -48,17 +46,9 @@ const STATUS_META: Record<
   NOT_GOING: { label: "Non ci sarò", color: "default" },
 };
 
-function statusMeta(r: ResponseRow) {
-  // Un esterno "Non ci sarò" viene solo agli extra.
-  if (r.kind === "guest" && r.status === "NOT_GOING") {
-    return { label: "Solo agli extra", color: "default" as const };
-  }
-  return STATUS_META[r.status];
-}
-
 /**
  * Risposte a un evento per lo staff: totali, chi viene a ciascun extra, elenco
- * con note (allergie, esigenze) ed esterni sotto chi li ha portati, e il CSV da
+ * per famiglia o per ruolo con note ed esterni (`EventResponsesList`), e il CSV da
  * mandare al ristorante. Gli esterni li vede solo chi li ha aggiunti, quindi
  * qui si segnalano i possibili doppioni.
  */
@@ -86,7 +76,6 @@ export default function EventResponsesDialog({ eventId, onClose }: EventResponse
     onClose();
   };
 
-  const optionLabel = new Map(data?.options.map((o) => [o.id, o.label]));
   const rows = (data?.rows ?? []).filter(
     (r) =>
       (!optionFilter || r.optionIds.includes(optionFilter)) && (!playersOnly || r.sportRole != null)
@@ -141,7 +130,12 @@ export default function EventResponsesDialog({ eventId, onClose }: EventResponse
           <Stack spacing={2.5}>
             {/* Totali: evento principale ed esterni */}
             <Box>
-              <Typography variant="subtitle2" fontWeight={FONT_WEIGHT.bold} sx={{ mb: 1 }}>
+              <Typography
+                component="h3"
+                variant="subtitle2"
+                fontWeight={FONT_WEIGHT.bold}
+                sx={{ mb: 1 }}
+              >
                 Evento principale
               </Typography>
               <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap" }}>
@@ -166,7 +160,12 @@ export default function EventResponsesDialog({ eventId, onClose }: EventResponse
             {/* Extra: toccando un extra si vede solo chi ci viene */}
             {data.options.length > 0 && (
               <Box>
-                <Typography variant="subtitle2" fontWeight={FONT_WEIGHT.bold} sx={{ mb: 1 }}>
+                <Typography
+                  component="h3"
+                  variant="subtitle2"
+                  fontWeight={FONT_WEIGHT.bold}
+                  sx={{ mb: 1 }}
+                >
                   Extra
                 </Typography>
                 <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap" }}>
@@ -191,7 +190,7 @@ export default function EventResponsesDialog({ eventId, onClose }: EventResponse
 
             <Box>
               <Box sx={{ display: "flex", alignItems: "center", gap: 1, mb: 1, flexWrap: "wrap" }}>
-                <Typography variant="subtitle2" fontWeight={FONT_WEIGHT.bold}>
+                <Typography component="h3" variant="subtitle2" fontWeight={FONT_WEIGHT.bold}>
                   Chi gioca
                 </Typography>
               </Box>
@@ -227,95 +226,7 @@ export default function EventResponsesDialog({ eventId, onClose }: EventResponse
                 {filtered ? "Nessuno con questi filtri." : "Ancora nessuna risposta."}
               </Typography>
             ) : (
-              <Stack>
-                {rows.map((r, i) => {
-                  const meta = statusMeta(r);
-                  const isGuest = r.kind === "guest";
-                  // Famiglie separate da uno stacco più marcato; dentro la
-                  // famiglia una riga sottile.
-                  const newFamily = i > 0 && rows[i - 1].family !== r.family;
-                  return (
-                    <Box
-                      key={r.id}
-                      sx={{
-                        ...(i > 0 && {
-                          borderTop: newFamily ? 2 : 1,
-                          borderColor: "divider",
-                          mt: newFamily ? 1.5 : 0,
-                        }),
-                        py: 1.25,
-                        pl: isGuest && !filtered ? 3 : 0,
-                        display: "flex",
-                        gap: 1.5,
-                        alignItems: "flex-start",
-                        justifyContent: "space-between",
-                        flexWrap: "wrap",
-                      }}
-                    >
-                      <Box sx={{ minWidth: 0, flex: "1 1 220px" }}>
-                        <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
-                          {isGuest && !filtered && (
-                            <SubdirectoryArrowRightIcon
-                              fontSize="small"
-                              sx={{ color: "text.secondary" }}
-                            />
-                          )}
-                          {r.sportRole != null && (
-                            <RoleBadge role={r.sportRole} variant={r.sportRoleVariant} />
-                          )}
-                          <Typography variant="body2" fontWeight={FONT_WEIGHT.semibold}>
-                            {r.name || "Esterno senza nome"}
-                          </Typography>
-                          {r.possibleDuplicate && (
-                            <Tooltip title="Stesso nome di un altro esterno o di un partecipante: forse è la stessa persona">
-                              <WarningAmberIcon
-                                fontSize="small"
-                                sx={{ color: "warning.main" }}
-                                aria-label="Possibile doppione"
-                              />
-                            </Tooltip>
-                          )}
-                        </Box>
-                        <Typography variant="caption" color="text.secondary" component="div">
-                          {[
-                            isGuest
-                              ? `Esterno di ${r.guestOf}`
-                              : r.kind === "child"
-                                ? "Figlio"
-                                : null,
-                            r.respondedBy ? `Risposto da ${r.respondedBy}` : null,
-                          ]
-                            .filter(Boolean)
-                            .join(" · ")}
-                        </Typography>
-                        {r.note && (
-                          <Typography variant="body2" sx={{ mt: 0.5, fontStyle: "italic" }}>
-                            {r.note}
-                          </Typography>
-                        )}
-                      </Box>
-                      <Box
-                        sx={{
-                          display: "flex",
-                          gap: 0.75,
-                          flexWrap: "wrap",
-                          justifyContent: "flex-end",
-                        }}
-                      >
-                        <Chip size="small" label={meta.label} color={meta.color} />
-                        {r.optionIds.map((id) => (
-                          <Chip
-                            key={id}
-                            size="small"
-                            variant="outlined"
-                            label={optionLabel.get(id)}
-                          />
-                        ))}
-                      </Box>
-                    </Box>
-                  );
-                })}
-              </Stack>
+              <EventResponsesList options={data.options} rows={rows} allRows={data.rows} />
             )}
           </Stack>
         ) : null}
